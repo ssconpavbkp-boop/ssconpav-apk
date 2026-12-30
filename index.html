@@ -309,7 +309,7 @@ body.home .top b{color:#fff}
       <button type="button" class="olho" onclick="verSenha('lg-pass',this)"><i class="ti ti-eye"></i></button></div></div>
     <button class="btn p" id="lg-btn" onclick="entrar()"><i class="ti ti-login-2"></i>Entrar</button>
     <div class="brow" style="margin-top:9px"><button class="btn" id="lg-baixar" onclick="baixarUsuarios()">
-      <i class="ti ti-cloud-download"></i>Baixar usuários agora</button></div>
+      <i class="ti ti-cloud-download"></i>Testar a conexão</button></div>
     <div class="al ae" id="lg-err"><i class="ti ti-alert-circle"></i><span></span></div>
     <div class="al ai" id="lg-info"><i class="ti ti-info-circle"></i><span></span></div>
     <div class="al aw" id="lg-diag"><i class="ti ti-stethoscope"></i><span></span></div>
@@ -576,7 +576,7 @@ body.home .top b{color:#fff}
    Companheiro do sistema de Relatório Fotográfico. Funciona offline e
    sincroniza pela mesma tabela na nuvem usada pelo computador.
    ====================================================================== */
-const APP_VERSION = '20261105-019';
+const APP_VERSION = '20261230-001';
 
 /* ======================================================================
    CONFIGURAÇÃO DA NUVEM — preencha UMA VEZ, antes de publicar o app.
@@ -585,9 +585,9 @@ const APP_VERSION = '20261105-019';
    abre o link e vê direto a tela de usuário e senha.
    ====================================================================== */
 const NUVEM = {
-  url    : 'https://viormzkwhfrelhshxjqr.supabase.co',
-  key    : 'sb_publishable_Ngb8CNAMhm8_uV_AWVgIDA_3CXbJqlX',
-  tabela : 'ssconpav_registros',
+  url    : 'https://wfcblpogqfbdamhbdahy.supabase.co',
+  key    : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndmY2JscG9ncWZiZGFtaGJkYWh5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NjMwNjgsImV4cCI6MjEwMTQzOTA2OH0.RaON315EjpvklUgHf5A47F0i_hD4ScT4UEvW3kODVKE',
+  tabela : 'ssc_registros',
   org    : 'SSCONPAV',
   empresa: 'SSCONPAV'
 };
@@ -597,7 +597,7 @@ const DB_NAME='SSCONPAV_CAMPO_DB', DB_VERSION=7;   /* bump obrigatorio ao somar 
 const STORES=['furos','relatorios','equipes','servicos','equipamentos','equipuso','historico','dispositivos','usuarios','fotos','imagens'];
 /* 'imagens' guarda os bytes das fotos e NUNCA sobe pela tabela: as imagens vao para o Storage. */
 const SYNC_STORES=['furos','relatorios','equipes','servicos','equipamentos','equipuso','historico','dispositivos','usuarios','fotos'];
-const BUCKET='ssconpav-fotos';
+const BUCKET='ssc-fotos';
 let db=null;
 
 function initDB(){
@@ -694,20 +694,31 @@ async function entrar(){
   if(!login||!senha){ alerta('lg-err','Informe o usuário e a senha.'); return; }
   const btn=$('lg-btn'); btn.disabled=true; btn.innerHTML='<i class="ti ti-loader-2"></i>Verificando...';
   try{
-    let us=await dbGetAll('usuarios');
-    if(!us.length && conectado() && navigator.onLine){
-      try{ await baixar(); us=await dbGetAll('usuarios'); }catch(e){ console.warn(e); }
+    let u=null, naNuvem=false;
+    if(conectado() && navigator.onLine){
+      try{
+        btn.innerHTML='<i class="ti ti-loader-2"></i>Conferindo na nuvem...';
+        const r=await entrarNaNuvem(login,senha); naNuvem=true;
+        if(!r.ok){ alerta('lg-err', MOTIVO_LOGIN[r.motivo]||MOTIVO_LOGIN.senha); $('lg-pass').value=''; return; }
+        LOGIN_ESPERA=null;
+        u=await usuarioGuardar(r.usuario);
+      }catch(e){ console.warn('sem nuvem no login', e); }
+      /* Aparelho novo: traz os dados antes de abrir, como sempre foi. */
+      if(u && !localStorage.getItem(PULL_KEY)){
+        btn.innerHTML='<i class="ti ti-cloud-download"></i>Baixando os dados...';
+        try{ await baixar(); }catch(e){ console.warn('primeira carga', e); }
+      }
     }
-    if(!us.length){
-      alerta('lg-err', conectado()
-        ? 'Este aparelho ainda não recebeu a lista de usuários. Toque em <b>Baixar usuários agora</b> para ver o que está impedindo.'
-        : 'Este aparelho ainda não tem nenhum usuário. Feche e abra o app: ele cria o usuário <b>ssconpav</b> (senha <b>Ssconpav</b>) para demonstração.', 0);
-      pintarDiagnostico(false);
-      return;
+    if(!naNuvem){
+      /* Sem internet: vale quem já entrou neste aparelho. */
+      u=(await dbGetAll('usuarios')).find(x=>(x.login||'').toLowerCase()===login);
+      if(!u || !u.hash || u.hash!==hashSenha(senha,u.salt)){
+        alerta('lg-err', u ? MOTIVO_LOGIN.senha : 'Sem internet, só entra quem já usou este aparelho. Conecte e tente de novo.');
+        $('lg-pass').value=''; return;
+      }
+      if(u.ativo===false){ alerta('lg-err', MOTIVO_LOGIN.desativado); return; }
+      if(conectado()){ guardarCracha(''); LOGIN_ESPERA={login:u.login, senha}; }
     }
-    const u=us.find(x=>(x.login||'').toLowerCase()===login);
-    if(!u || u.hash!==hashSenha(senha,u.salt)){ alerta('lg-err','Usuário ou senha incorretos.'); $('lg-pass').value=''; return; }
-    if(u.ativo===false){ alerta('lg-err','Este usuário está desativado. Procure o gestor.'); return; }
     USUARIO=u;
     ID.nome=u.nome; ID.login=u.login; ID.perfil=u.perfil||'b';
     if(u.equipe) ID.equipe=u.equipe;
@@ -717,6 +728,7 @@ async function entrar(){
     await registrarDispositivo();
     await preencherListas();
     pintarQuem(); ir('inicio');
+    if(navigator.onLine) sincronizar(true);
   }catch(err){ alerta('lg-err','Erro ao entrar: '+esc(err.message||err)); }
   finally{ btn.disabled=false; btn.innerHTML='<i class="ti ti-login-2"></i>Entrar'; }
 }
@@ -743,12 +755,114 @@ async function restaurarSessao(){
 function sair(){
   confirmarSheet('Sair desta conta',
     'Você voltará para a tela de login. Os lançamentos guardados neste aparelho <b>não são apagados</b>.',
-    ()=>{ localStorage.removeItem('sscapp_sessao'); USUARIO=null; location.reload(); });
+    async()=>{ try{ if(navigator.onLine && conectado()) await enviar(); }catch(e){}
+      localStorage.removeItem('sscapp_sessao'); USUARIO=null; LOGIN_ESPERA=null; guardarCracha(''); location.reload(); });
 }
 
+
+/* ---------------- Sessão na nuvem (crachá) ----------------
+   Nesta nuvem cada sistema só enxerga os próprios dados, e só depois do login.
+   ssc_entrar confere usuário e senha no servidor e devolve um crachá; ele vai no
+   cabeçalho x-ssc-token de cada chamada e se renova sozinho enquanto é usado. */
+const CRACHA_KEY = 'sscapp_cracha';
+let CRACHA = localStorage.getItem(CRACHA_KEY) || '', CRACHA_EM = 0;
+let LOGIN_ESPERA = null;   /* entrou sem internet: usado uma vez quando a rede volta; só na memória */
+function guardarCracha(t){ CRACHA = t || ''; CRACHA_EM = t ? Date.now() : 0;
+  if(t) localStorage.setItem(CRACHA_KEY, t); else localStorage.removeItem(CRACHA_KEY); }
+async function nuvemRpc(nome, corpo){
+  const r = await fetch((SYNC.url||'').replace(/\/+$/,'')+'/rest/v1/rpc/'+nome, {method:'POST',
+    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'Content-Type':'application/json', 'x-ssc-token':CRACHA||''},
+    body:JSON.stringify(corpo||{})});
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  return r.json();
+}
+/* {ok:true, usuario} ou {ok:false, motivo:'senha'|'espera'|'desativado'}. Sem rede, lança erro. */
+async function entrarNaNuvem(login, senha){
+  const r = await nuvemRpc('ssc_entrar', {p_login:login, p_senha:senha});
+  if(r && r.ok && r.token) guardarCracha(r.token);
+  return r || {ok:false, motivo:'senha'};
+}
+function erroSessao(){ const e = new Error('Sua sessão na nuvem venceu. Saia e entre de novo com internet. Nada foi perdido.'); e.sessao = true; return e; }
+/* Sem crachá válido o servidor responde "vazio" em vez de erro: por isso a sessão é
+   conferida antes, para nunca mostrar "em dia" sem ter enviado nem recebido nada. */
+async function garantirCracha(){
+  if(CRACHA && Date.now()-CRACHA_EM < 600000) return;
+  if(CRACHA){
+    if(await nuvemRpc('ssc_sessao') === true){ CRACHA_EM = Date.now(); return; }
+    guardarCracha('');
+  }
+  if(LOGIN_ESPERA){
+    const l = LOGIN_ESPERA, r = await entrarNaNuvem(l.login, l.senha);
+    LOGIN_ESPERA = null;
+    if(r.ok) return;
+  }
+  throw erroSessao();
+}
+async function usuarioGuardar(u){
+  const rec = {...u}; delete rec.id;
+  const local = (await dbGetAll('usuarios')).find(x=>x.uid===rec.uid);
+  if(local){ rec.id = local.id; await _rawPut('usuarios', rec); } else await _rawAdd('usuarios', rec);
+  return (await dbGetAll('usuarios')).find(x=>x.uid===rec.uid);
+}
+/* Quem não é gestor só grava o próprio usuário; o resto o servidor recusaria,
+   travando a fila inteira. */
+function filaPermitida(f){ return !USUARIO ? f : f.filter(i=> i.store!=='usuarios' || USUARIO.perfil==='g' || i.uid===USUARIO.uid); }
+/* Lê um registro por vez, sem trazer a tabela inteira para a memória. */
+function dbCursor(store, dir, fn){
+  return new Promise((res,rej)=>{
+    const q = db.transaction(store,'readonly').objectStore(store).openCursor(null, dir);
+    q.onsuccess = ()=>{ const c = q.result; if(!c){ res(); return; } if(fn(c.value) === false){ res(); return; } c.continue(); };
+    q.onerror = ()=>rej(q.error);
+  });
+}
+async function dbAchar(store, uid){ let r = null; await dbCursor(store,'prev', v=>{ if(v.uid===uid){ r = v; return false; } }); return r; }
+async function dbMapaUid(store){ const m = new Map(); await dbCursor(store,'next', v=>{ if(!m.has(v.uid)) m.set(v.uid, v.id); }); return m; }
+function dbPega(store, id){ return new Promise((res,rej)=>{ const q = db.transaction(store,'readonly').objectStore(store).get(id);
+  q.onsuccess = ()=>res(q.result||null); q.onerror = ()=>rej(q.error); }); }
+const MOTIVO_LOGIN = {senha:'Usuário ou senha incorretos.',
+  espera:'Muitas tentativas erradas. Espere 15 minutos e tente de novo.',
+  desativado:'Este usuário está desativado. Procure o gestor.'};
+
+/* ---- Mudança de nuvem (30/12/2026): projeto próprio -> projeto Empresas ----
+   Os links das fotos foram gravados com o endereço antigo. Aqui eles passam a
+   apontar para o bucket novo, sem mexer em _ts.
+   A versão anterior ainda sincroniza com a nuvem velha segundos antes de se trocar
+   por esta. Por isso, tudo que mudou depois da cópia volta para a fila de envio. */
+const NUVEM_ANTIGA = 'viormzkwhfrelhshxjqr';
+const FOTOS_DE   = 'https://' + NUVEM_ANTIGA + '.supabase.co/storage/v1/object/public/ssconpav-fotos/';
+const FOTOS_PARA = 'https://wfcblpogqfbdamhbdahy.supabase.co/storage/v1/object/public/ssc-fotos/';
+const COPIA_FEITA_EM = Date.parse('2026-12-08T00:00:00Z');   /* nada novo na nuvem velha depois de 08/12 */
+function linksNovos(o){
+  const s = JSON.stringify(o);
+  return s && s.includes(FOTOS_DE) ? JSON.parse(s.split(FOTOS_DE).join(FOTOS_PARA)) : o;
+}
+async function migrarNuvemLocal(){
+  const CH = 'sscapp_nuvem_empresas_v1';
+  if(localStorage.getItem(CH)) return 0;
+  let n = 0;
+  const reenviar = [];
+  for(const st of SYNC_STORES){
+    for(const id of (await dbMapaUid(st)).values()){
+      const r = await dbPega(st, id); if(!r) continue;
+      let novo = linksNovos(r);
+      const recente = (r._ts||0) > COPIA_FEITA_EM;
+      /* foto que subiu só para a nuvem velha: a imagem continua no aparelho e sobe de novo */
+      if(st==='fotos' && recente && novo.enviada && Date.parse(novo.enviadaEm||'') > COPIA_FEITA_EM){
+        const im = await imgPorFoto(r.uid);
+        if(im && im.carimbada) novo = {...novo, enviada:false};
+      }
+      if(novo !== r){ await _rawPut(st, novo); n++; }
+      if(recente && r.uid && st!=='usuarios') reenviar.push({store:st, uid:r.uid, del:false, ts:Date.now()});
+    }
+  }
+  const f = lerFila(), tem = new Set(f.map(i=>i.store+'|'+i.uid));
+  gravarFila(f.concat(reenviar.filter(i=>!tem.has(i.store+'|'+i.uid))));
+  localStorage.setItem(CH, '1');
+  return n;
+}
 /* --------------------------- CONFIG LOCAL ------------------------------- */
 const CFG_KEY='sscapp_cfg', FILA_KEY='sscapp_fila', PULL_KEY='sscapp_ultimo';
-let SYNC={url:'',key:'',tabela:'ssconpav_registros',org:'SSCONPAV',empresa:'SSCONPAV'};
+let SYNC={url:'',key:'',tabela:'ssc_registros',org:'SSCONPAV',empresa:'SSCONPAV'};
 let ID={nome:'',login:'',perfil:'b',equipe:'',dispositivo:'',qualidade:1000};
 let OCUPADO=false;
 
@@ -758,7 +872,7 @@ function carregarCfg(){
   /* O que está gravado no arquivo tem prioridade: assim uma troca de projeto
      feita no código vale para todo mundo, sem mexer em cada aparelho. */
   if(NUVEM.url && NUVEM.key){
-    SYNC = {url:NUVEM.url, key:NUVEM.key, tabela:NUVEM.tabela||'ssconpav_registros',
+    SYNC = {url:NUVEM.url, key:NUVEM.key, tabela:NUVEM.tabela||'ssc_registros',
             org:NUVEM.org||'SSCONPAV', empresa:NUVEM.empresa||'SSCONPAV'};
   }
 }
@@ -830,18 +944,20 @@ function comprimir(file,maxW,q){
 /* ---------------------------- SINCRONIZAÇÃO ----------------------------- */
 async function syncFetch(caminho,opts){
   opts=opts||{};
+  await garantirCracha();
   const r=await fetch((SYNC.url||'').replace(/\/+$/,'')+'/rest/v1/'+caminho,{...opts,
-    headers:{apikey:SYNC.key,Authorization:'Bearer '+SYNC.key,'Content-Type':'application/json',...(opts.headers||{})}});
+    headers:{apikey:SYNC.key,Authorization:'Bearer '+SYNC.key,'x-ssc-token':CRACHA,'Content-Type':'application/json',...(opts.headers||{})}});
+  if(r.status===401||r.status===403) CRACHA_EM=0;   /* confere a sessão na próxima */
   if(!r.ok) throw new Error('HTTP '+r.status+' · '+(await r.text()).slice(0,160));
   return r;
 }
 async function enviar(){
+  gravarFila(filaPermitida(lerFila()));
   const f=lerFila(); if(!f.length) return 0;
   const lote=[];
   for(const it of f){
     if(it.del){ lote.push({uid:it.uid,org:SYNC.org,store:it.store,dados:{},deletado:true,atualizado_em:new Date().toISOString()}); continue; }
-    const all=await dbGetAll(it.store);
-    const rec=all.find(x=>x.uid===it.uid); if(!rec) continue;
+    const rec=await dbAchar(it.store,it.uid); if(!rec) continue;
     const limpo={...rec}; delete limpo.id;
     lote.push({uid:it.uid,org:SYNC.org,store:it.store,dados:limpo,deletado:false,atualizado_em:new Date().toISOString()});
   }
@@ -902,7 +1018,7 @@ async function sincronizar(silencioso){
   }catch(err){
     console.error(err);
     localStorage.setItem('sscapp_erro', String(err && err.message || err));
-    if(!silencioso) alerta('e-err','Não foi possível sincronizar: '+esc(err.message||err)+'<br>Verifique a internet e tente de novo. Nada foi perdido.',9000);
+    if(!silencioso) alerta('e-err','Não foi possível sincronizar: '+esc(err.message||err)+(err&&err.sessao?'':'<br>Verifique a internet e tente de novo. Nada foi perdido.'),9000);
   }finally{ OCUPADO=false; pintarChip(); pintarEnvio(); }
 }
 function pintarChip(){
@@ -910,6 +1026,7 @@ function pintarChip(){
   if(!conectado()){ c.className='chip off'; c.innerHTML='<i class="ti ti-cloud-off"></i>Sem conexão'; }
   else if(OCUPADO){ c.className='chip busy'; c.innerHTML='<i class="ti ti-refresh"></i>Enviando'; }
   else if(!navigator.onLine){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-wifi-off"></i>${pend?pend+' na fila':'Offline'}`; }
+  else if(USUARIO && !CRACHA && !LOGIN_ESPERA){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-login-2"></i>Entre de novo${pend?' · '+pend:''}`; }
   else if(pend){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-cloud-up"></i>${pend} p/ enviar`; }
   else { c.className='chip ok'; c.innerHTML='<i class="ti ti-cloud-check"></i>Em dia'; }
 }
@@ -953,31 +1070,23 @@ function salvarSetup(){
   limpa('st-err','st-ok');
   const url=$('st-url').value.trim(), key=$('st-key').value.trim();
   if(!url||!key){ alerta('st-err','Informe a URL do projeto e a chave anon.'); return; }
-  SYNC={url, key, tabela:$('st-tab').value.trim()||'ssconpav_registros',
+  SYNC={url, key, tabela:$('st-tab').value.trim()||'ssc_registros',
         org:($('st-org').value.trim()||'SSCONPAV').toUpperCase(), empresa:SYNC.empresa};
   salvarCfg();
-  alerta('st-ok','Salvo. Buscando os usuários...');
-  sincronizar(true).then(async()=>{
-    const us=await dbGetAll('usuarios');
-    if(us.length){ alerta('st-ok', us.length+' usuário(s) recebido(s). Pode fazer o login.'); setTimeout(()=>ir('login'),1200); }
-    else alerta('st-err','Conectou, mas nenhum usuário veio. Confira se é o projeto certo e se o sistema do computador já sincronizou.',9000);
-  }).catch(e=>alerta('st-err','Não conectou: '+esc(e.message||e),9000));
+  alerta('st-ok','Salvo. Faça o login.'); setTimeout(()=>ir('login'),1200);
 }
 async function baixarUsuarios(){
   limpa('lg-err','lg-info','lg-diag');
-  const b=$('lg-baixar'); b.disabled=true; b.innerHTML='<i class="ti ti-loader-2"></i>Baixando...';
+  const b=$('lg-baixar'); b.disabled=true; b.innerHTML='<i class="ti ti-loader-2"></i>Testando...';
   try{
     if(!conectado()) throw new Error('Este app não tem a conexão gravada. Toque 5 vezes em “versão” para configurar.');
-    await baixar();
-    const us=await dbGetAll('usuarios');
-    await preencherListas();
-    if(us.length) alerta('lg-info', `<b>${us.length}</b> usuário(s) recebido(s). Pode entrar.`, 0);
-    else alerta('lg-diag','Conectou na nuvem, mas nenhum usuário veio. Peça ao escritório para abrir o sistema no computador e conferir se o indicador do topo mostra <b>Sincronizado</b>.',0);
+    await nuvemRpc('ssc_sessao');
+    alerta('lg-info','A nuvem está respondendo. Digite seu usuário e senha e toque em <b>Entrar</b>.', 0);
   }catch(err){
     localStorage.setItem('sscapp_erro', String(err && err.message || err));
-    alerta('lg-err','Não deu para baixar: '+esc(err.message||err), 0);
+    alerta('lg-err','Não deu para conectar: '+esc(err.message||err), 0);
     pintarDiagnostico(true);
-  }finally{ b.disabled=false; b.innerHTML='<i class="ti ti-cloud-download"></i>Baixar usuários agora'; }
+  }finally{ b.disabled=false; b.innerHTML='<i class="ti ti-cloud-download"></i>Testar a conexão'; }
 }
 function pintarDiagnostico(forcar){
   const partes=[];
@@ -1027,7 +1136,7 @@ function limparAparelho(){
     'Os lançamentos guardados aqui serão apagados <b>deste celular</b>. O que já foi enviado ao escritório continua lá. Continuar?',
     async()=>{
       for(const s of STORES) await dbClear(s);
-      localStorage.removeItem(CFG_KEY); localStorage.removeItem(FILA_KEY); localStorage.removeItem(PULL_KEY); localStorage.removeItem('sscapp_sessao');
+      localStorage.removeItem(CFG_KEY); localStorage.removeItem(FILA_KEY); localStorage.removeItem(PULL_KEY); localStorage.removeItem('sscapp_sessao'); guardarCracha('');
       location.reload();
     });
 }
@@ -1045,7 +1154,7 @@ function ir(t){
     document.querySelectorAll('.tela').forEach(e=>e.classList.remove('on'));
     $('t-setup').classList.add('on'); $('nav').style.display='none';
     $('st-url').value=SYNC.url||''; $('st-key').value=SYNC.key||'';
-    $('st-tab').value=SYNC.tabela||'ssconpav_registros'; $('st-org').value=SYNC.org||'SSCONPAV';
+    $('st-tab').value=SYNC.tabela||'ssc_registros'; $('st-org').value=SYNC.org||'SSCONPAV';
     TELA='setup'; window.scrollTo(0,0); return;
   }
   if(t!=='login' && !pronto()) t='login';
@@ -1537,9 +1646,10 @@ function encolher(dataUrl, larguraMax, q){
   });
 }
 async function stEnviar(caminho, dataUrl){
+  await garantirCracha();
   const r = await fetch((SYNC.url||'').replace(/\/+$/,'')+'/storage/v1/object/'+BUCKET+'/'+caminho, {
     method:'POST',
-    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'x-upsert':'true', 'Content-Type':'image/jpeg'},
+    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'x-ssc-token':CRACHA, 'x-upsert':'true', 'Content-Type':'image/jpeg'},
     body: dataUrlParaBlob(dataUrl)
   });
   if(!r.ok) throw new Error('Envio da foto: HTTP '+r.status+' '+(await r.text()).slice(0,110));
@@ -2898,12 +3008,19 @@ async function baixarRelatorio(uid){
   try{
     await initDB();
     carregarCfg();
+    try{ await migrarNuvemLocal(); }catch(e){ console.warn('mudança de nuvem', e); }
     pintarQuem(); pintarChip();
     $('s-data').value=hoje();
     /* Puxa os usuários antes do login: senha trocada no escritório já vale aqui. */
-    if(conectado() && navigator.onLine){ try{ await baixar(); }catch(e){ console.warn('sem nuvem no login',e); } }
+    if(conectado() && navigator.onLine && CRACHA){ try{ await baixar(); }catch(e){ console.warn('sem nuvem no login',e); } }
     await seedUsuarioDemo();
     await restaurarSessao();
+    /* Aparelho que já estava logado antes da troca de nuvem precisa entrar uma vez
+       com internet. Sem internet ele segue trabalhando e o aviso fica no topo. */
+    let AVISO_LOGIN='';
+    if(USUARIO && conectado() && navigator.onLine && !CRACHA){
+      USUARIO=null; AVISO_LOGIN='O sistema mudou para uma nuvem mais segura. Entre com seu usuário e senha uma vez. O que está neste aparelho foi mantido.';
+    }
     await relMigrar();
     await preencherListas();
     /* O GPS e a bússola começam a trabalhar assim que o app abre, e não só
@@ -2928,10 +3045,11 @@ async function baixarRelatorio(uid){
     if(pronto()){
       pintarQuem(); ir('inicio');
       if(navigator.onLine) sincronizar(true);
-      setInterval(()=>{ if(!document.hidden && navigator.onLine) sincronizar(true); }, 120000);
     } else {
       mostrarLogin(); TELA='login';
+      if(AVISO_LOGIN) alerta('lg-info', AVISO_LOGIN, 0);
     }
+    setInterval(()=>{ if(pronto() && !document.hidden && navigator.onLine) sincronizar(true); }, 120000);
     window.addEventListener('online', ()=>{ pintarChip(); sincronizar(true); });
     window.addEventListener('offline', pintarChip);
     window.__INIT_OK = true;
@@ -3290,7 +3408,7 @@ baixar = async function(){
   }
   let desde = localStorage.getItem(PULL_KEY) || '1970-01-01T00:00:00.000Z';
   let uidDesde = localStorage.getItem(PULL_UID_KEY) || '';
-  const LIM = 200;
+  const LIM = 200, mapas = {};
   let total = 0, rodadas = 0;
   while(rodadas++ < 80){
     const t = encodeURIComponent(desde), u = encodeURIComponent(uidDesde);
@@ -3304,18 +3422,18 @@ baixar = async function(){
     for(const ln of linhas){
       desde = ln.atualizado_em; uidDesde = ln.uid;
       if(!SYNC_STORES.includes(ln.store)) continue;
-      const all = await dbGetAll(ln.store);
-      const local = all.find(x=>x.uid===ln.uid);
-      if(ln.deletado){ if(local) await _rawDel(ln.store, local.id); total++; continue; }
+      const mapa = mapas[ln.store] || (mapas[ln.store] = await dbMapaUid(ln.store));
+      const local = mapa.has(ln.uid) ? await dbPega(ln.store, mapa.get(ln.uid)) : null;
+      if(ln.deletado){ if(local) await _rawDel(ln.store, local.id); mapa.delete(ln.uid); total++; continue; }
       /* alteração local mais recente que a da nuvem não é sobrescrita */
       if(ln.store!=='usuarios' && local && (local._ts||0) > new Date(ln.atualizado_em).getTime()+1500) continue;
       /* alteração deste aparelho ainda na fila de envio: é a mais nova, a nuvem não sobrescreve */
       if(local && lerFila().some(i=>i.store===ln.store && i.uid===ln.uid && !i.del)) continue;
-      const rec = {...(ln.dados||{}), uid:ln.uid};
+      const rec = linksNovos({...(ln.dados||{}), uid:ln.uid});
       /* foto: nunca perde o endereço da imagem já enviada */
       if(ln.store==='fotos' && local && local.url && !rec.url){ rec.url=local.url; rec.urlMini=local.urlMini||rec.urlMini; rec.enviada=true; }
       if(local){ rec.id = local.id; await _rawPut(ln.store, rec); }
-      else { delete rec.id; await _rawAdd(ln.store, rec); }
+      else { delete rec.id; mapa.set(ln.uid, await _rawAdd(ln.store, rec)); }
       total++;
     }
     localStorage.setItem(PULL_KEY, desde); localStorage.setItem(PULL_UID_KEY, uidDesde);
@@ -3327,22 +3445,6 @@ baixar = async function(){
 /* a ajuda do GPS tem um caminho próprio para o aplicativo instalado (botão que
    abre os ajustes do app) — a bandeira que ela olha vinha de outra casca */
 if(noAplicativo()) window.__TESTE_NATIVO = true;
-
-/* senha trocada no escritório: ao errar, baixa a lista de usuários e confere de novo */
-const _entrarBaseApp = entrar;
-entrar = async function(){
-  const login=$('lg-user').value.trim().toLowerCase(), senha=$('lg-pass').value;
-  if(login && senha && conectado() && navigator.onLine){
-    try{
-      const us=await dbGetAll('usuarios'); const u=us.find(x=>(x.login||'').toLowerCase()===login);
-      if(!u || u.hash!==hashSenha(senha,u.salt)){
-        const btn=$('lg-btn'); if(btn){ btn.disabled=true; btn.innerHTML='<i class="ti ti-cloud-download"></i>Conferindo no escritório...'; }
-        await baixar();
-      }
-    }catch(e){}
-  }
-  return _entrarBaseApp();
-};
 
 /* espessura: quem ainda não tem, abre a medida já com 0,03 (editável) */
 const _medSheetAbrirBase = medSheetAbrir;

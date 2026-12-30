@@ -1,4 +1,4 @@
 {
-  "bloqueado": false,
-  "mensagem": ""
+  "bloqueado": true,
+  "mensagem": "O acesso está temporariamente suspenso. Os dados estão guardados."
 }
