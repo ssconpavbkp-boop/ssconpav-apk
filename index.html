@@ -576,7 +576,7 @@ body.home .top b{color:#fff}
    Companheiro do sistema de Relatório Fotográfico. Funciona offline e
    sincroniza pela mesma tabela na nuvem usada pelo computador.
    ====================================================================== */
-const APP_VERSION = '20261230-001';
+const APP_VERSION = '20261230-001-mudou';
 
 /* ======================================================================
    CONFIGURAÇÃO DA NUVEM — preencha UMA VEZ, antes de publicar o app.
@@ -3675,38 +3675,87 @@ setInterval(()=>{ if(!document.hidden) manutencaoImagens(); }, 60*60*1000);
 
 </script>
 <script id="bloqueio-remoto">
-/* BLOQUEIO REMOTO: lê bloqueio.json do canal de publicação. Com "bloqueado": true
-   o app/sistema mostra só esta tela e não deixa entrar. Os dados ficam guardados
-   no aparelho. Sem internet vale o último estado conhecido. */
+/* MUDANÇA DE ENDEREÇO: este endereço foi desativado. O sistema agora fica na conta
+   JeV. Nada do que está guardado no aparelho é apagado.
+   - aplicativo instalado: oferece o aplicativo novo (instala por cima, com os dados);
+   - programa do computador: oferece o instalador novo;
+   - navegador: leva ao endereço novo; se houver algo ainda não enviado, avisa, e
+     quando a JeV liberar o acesso deixa entrar só para enviar, depois leva ao novo. */
 (function(){
-  var URL_ = 'https://ssconpavbkp-boop.github.io/ssconpav-apk/bloqueio.json', K = 'ssc_bloqueio_tb_app', ESTADO = null;
-  try{ ESTADO = JSON.parse(localStorage.getItem(K)||'null'); }catch(e){}
-  function tela(){
-    var b = document.getElementById('bloqueio-tela');
-    if(!ESTADO || !ESTADO.bloqueado){ if(b) b.remove(); return; }
-    if(b) return;
+  var P = {"novo": "https://jevempreendimentos.github.io/ssconpav-apk/", "bloqueio": "https://jevempreendimentos.github.io/ssconpav-apk/bloqueio.json", "fila": "sscapp_fila", "pronto": "sscapp_nuvem_empresas_v1", "fotos": true, "apk": 263642236};
+  var app = typeof AndroidTeste !== 'undefined', prog = !!window.TESTE_CASCA;
+  var liberado = false, pend = null, zeros = 0, indo = false, ultimo = '';
+  function txt(a,b){ return a + (b ? '<br><br>' + b : ''); }
+  function filaTam(k){ try{ return (JSON.parse(localStorage.getItem(k)||'[]')||[]).length; }catch(e){ return NaN; } }
+  async function contar(){
+    if(!localStorage.getItem(P.pronto)) return null;
+    try{
+      var n = filaTam(P.fila) + (P.conferir ? filaTam(P.conferir) : 0);
+      if(P.fotos) n += (await dbGetAll('fotos')).filter(function(f){ return !f.enviada && !f.deletado; }).length;
+      return isNaN(n) ? null : n;
+    }catch(e){ return null; }
+  }
+  function tirar(id){ var e = document.getElementById(id); if(e) e.remove(); }
+  function tela(titulo, texto, botao, acao){
     if(!document.body) return;
-    b = document.createElement('div'); b.id = 'bloqueio-tela';
+    tirar('mudou-faixa');
+    var chave = titulo + texto + botao, b = document.getElementById('mudou-tela');
+    if(b && ultimo === chave) return;
+    ultimo = chave;
+    if(!b){ b = document.createElement('div'); b.id = 'mudou-tela'; document.body.appendChild(b); }
     b.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:#14181f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;font-family:system-ui,Arial,sans-serif;gap:14px';
-    var m = String(ESTADO.mensagem || 'Sistema temporariamente bloqueado. Procure o escritório.').replace(/[<>&]/g, function(c){ return {'<':'&lt;','>':'&gt;','&':'&amp;'}[c]; });
-    b.innerHTML = '<div style="font-size:54px">🔒</div><div style="font-size:22px;font-weight:700">Sistema bloqueado</div><div style="font-size:15px;line-height:1.5;max-width:360px;opacity:.9">' + m + '</div><div style="font-size:12px;opacity:.55;margin-top:10px">Seus dados continuam guardados neste aparelho.</div>';
-    document.body.appendChild(b);
+    b.innerHTML = '<div style="font-size:22px;font-weight:700">' + titulo + '</div><div style="font-size:15px;line-height:1.5;max-width:380px;opacity:.9">' + texto + '</div>' +
+      (botao ? '<button id="mudou-botao" style="margin-top:8px;padding:14px 22px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:#2f7cf6;color:#fff">' + botao + '</button>' : '') +
+      '<div style="font-size:12px;opacity:.6;margin-top:10px">Seus dados continuam guardados neste aparelho. Não apague os dados do ' + (app ? 'aplicativo' : prog ? 'programa' : 'navegador') + '.</div>';
+    if(botao) document.getElementById('mudou-botao').onclick = acao;
+  }
+  function faixa(n){
+    tirar('mudou-tela'); ultimo = '';
+    var f = document.getElementById('mudou-faixa');
+    if(!f){ f = document.createElement('div'); f.id = 'mudou-faixa'; document.body.appendChild(f);
+      f.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483646;background:#8a4b00;color:#fff;padding:12px 16px;font:14px/1.4 system-ui,Arial,sans-serif;text-align:center;pointer-events:none'; }
+    f.textContent = 'Este endereço mudou. Entre com seu usuário, com internet, só para enviar o que ficou guardado aqui (' + n + '). Depois o endereço novo abre sozinho.';
+  }
+  function irNovo(){ indo = true; location.replace(P.novo); }
+  function codigoApp(){ try{ return parseInt(String(AndroidTeste.versaoDoApp()).split('|')[1]||'0',10)||0; }catch(e){ return 0; } }
+  function noApp(){
+    if(P.apk && codigoApp() >= P.apk){   /* aplicativo já é o novo: só falta trocar a tela */
+      tela('Terminando a atualização', 'Mantenha a internet ligada. A versão nova entra sozinha em instantes.', 'Tentar agora', function(){ try{ AndroidTeste.procurarAtualizacao(); }catch(e){} });
+      return;
+    }
+    var pronto = false; try{ pronto = !!(ATUALIZACAO_APP && ATUALIZACAO_APP.estado === 'pronta'); }catch(e){}
+    if(pronto) tela('Aplicativo novo pronto', txt('Toque em <b>Instalar</b> e confirme na tela do Android. Se ele pedir, libere "Instalar apps desta fonte".', 'Não desinstale o aplicativo atual: o novo entra por cima, com os seus dados.'), 'Instalar', function(){ try{ AndroidTeste.instalarAtualizacaoDoApp(); }catch(e){} });
+    else tela('Este aplicativo foi substituído', txt('O aplicativo novo está sendo baixado. Mantenha a internet ligada.', 'Não desinstale o aplicativo atual.'), 'Tentar baixar agora', function(){ try{ AndroidTeste.procurarAtualizacaoDoApp(); }catch(e){} });
+  }
+  function noPrograma(){
+    tela('Este programa foi substituído', txt('Baixe o instalador novo, feche este programa e instale por cima. Não precisa desinstalar antes.'), 'Baixar o instalador novo', function(){ location.href = P.exe; });
+  }
+  async function passo(){
+    if(indo) return;
+    if(app) return noApp();
+    if(prog) return noPrograma();
+    if(location.protocol === 'file:') return tela('O sistema mudou de endereço', 'Este arquivo é antigo. Use o endereço novo.', 'Abrir o endereço novo', irNovo);
+    pend = await contar();
+    if(pend === 0){
+      tirar('mudou-faixa'); zeros++;
+      tela('O sistema mudou de endereço', 'Abrindo o endereço novo. Salve o novo endereço nos favoritos.', 'Abrir agora', irNovo);
+      if(zeros >= 3) irNovo();
+      return;
+    }
+    zeros = 0;
+    if(pend === null) return tela('O sistema mudou de endereço', 'Use o endereço novo a partir de agora.', 'Abrir o endereço novo', irNovo);
+    if(liberado) return faixa(pend);
+    tela('O sistema mudou de endereço', txt('Há <b>' + pend + '</b> ' + (pend === 1 ? 'item guardado' : 'itens guardados') + ' neste aparelho que ainda não ' + (pend === 1 ? 'foi enviado' : 'foram enviados') + '.', 'O acesso está suspenso. Quando for liberado, abra este endereço de novo, com internet, para enviar.'), 'Abrir o endereço novo', irNovo);
   }
   function conferir(){
     if(!navigator.onLine) return;
-    fetch(URL_ + '?t=' + Date.now(), {cache:'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
-      if(!j) return;
-      ESTADO = {bloqueado: j.bloqueado === true, mensagem: j.mensagem || ''};
-      try{ localStorage.setItem(K, JSON.stringify(ESTADO)); }catch(e){}
-      tela();
-    }).catch(function(){});
+    fetch(P.bloqueio + '?t=' + Date.now(), {cache:'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){ if(j) liberado = j.bloqueado === false; }).catch(function(){});
   }
   function iniciar(){
-    tela(); conferir();
-    setInterval(conferir, 60000);
-    setInterval(tela, 1500);
+    tela('O sistema mudou de endereço', 'Conferindo o que está guardado neste aparelho…', '', null);
+    conferir(); setInterval(conferir, 60000);
+    setTimeout(function(){ passo(); setInterval(passo, 1500); }, 2500);
     document.addEventListener('visibilitychange', function(){ if(!document.hidden) conferir(); });
-    window.addEventListener('online', conferir);
   }
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
